@@ -1,0 +1,23 @@
+Allow init sections up to 64MB (ffmpeg 4.x HLS muxer puts the first segment in init.mp4)
+and backport upstream f88f1041 (copy the init section from the current read offset).
+
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1444,7 +1444,7 @@
+ 
+ static int update_init_section(struct playlist *pls, struct segment *seg)
+ {
+-    static const int max_init_section_size = 1024*1024;
++    static const int max_init_section_size = 64*1024*1024;
+     HLSContext *c = pls->parent->priv_data;
+     int64_t sec_size;
+     int64_t urlsize;
+@@ -1715,7 +1715,7 @@
+     if (v->init_sec_buf_read_offset < v->init_sec_data_len) {
+         /* Push init section out first before first actual segment */
+         int copy_size = FFMIN(v->init_sec_data_len - v->init_sec_buf_read_offset, buf_size);
+-        memcpy(buf, v->init_sec_buf, copy_size);
++        memcpy(buf, v->init_sec_buf + v->init_sec_buf_read_offset, copy_size);
+         v->init_sec_buf_read_offset += copy_size;
+         return copy_size;
+     }
