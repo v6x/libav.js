@@ -91,6 +91,29 @@ async function createServedFixture(
       resources.set(`/${segmentPath}`, await libav.readFile(segmentPath));
     }
 
+    // ffmpeg 4.x HLS layout: the first media fragment sits inside an init section over 1 MiB.
+    const padding = new Uint8Array(1024 * 1024 + 8);
+    new DataView(padding.buffer).setUint32(0, padding.byteLength);
+    padding.set(new TextEncoder().encode("free"), 4);
+    resources.set(
+      "/large-init.mp4",
+      new Uint8Array(
+        Buffer.concat([
+          resources.get(`/${initPath}`)!,
+          padding,
+          resources.get(`/${segmentPaths[0]}`)!,
+        ]),
+      ),
+    );
+    const lines = playlist
+      .replace(`URI="${initPath}"`, 'URI="large-init.mp4"')
+      .split("\n");
+    lines.splice(lines.indexOf(segmentPaths[0]) - 1, 2);
+    resources.set(
+      "/large-init.m3u8",
+      new TextEncoder().encode(lines.join("\n")),
+    );
+
     return { resources, initPath, segmentPaths };
   } finally {
     libav.terminate();
@@ -575,6 +598,37 @@ describe("jsfetch HLS playback", () => {
     } finally {
       await libav.avformat_close_input_js(formatContext);
     }
+  });
+
+  it("1 MiB가 넘는 초기화 파일에 든 미디어 조각도 끝까지 읽는다", async () => {
+    const readPackets = async (playlist: string) => {
+      const [formatContext] = await libav.ff_init_demuxer_file(
+        `jsfetch:${baseUrl}/${playlist}`,
+      );
+      const packet = await libav.av_packet_alloc();
+      try {
+        const [result, packets] = await libav.ff_read_frame_multi(
+          formatContext,
+          packet,
+          { maxPackets: Infinity },
+        );
+        expect(result).toBe(libav.AVERROR_EOF);
+        return Object.values(packets)
+          .flat()
+          .map(({ stream_index, pts, data }) => [
+            stream_index,
+            pts,
+            data.length,
+          ]);
+      } finally {
+        await libav.av_packet_free_js(packet);
+        await libav.avformat_close_input_js(formatContext);
+      }
+    };
+
+    expect(await readPackets("large-init.m3u8")).toEqual(
+      await readPackets("media.m3u8"),
+    );
   });
 
   it("요청 위치와 맞지 않는 부분 응답은 미디어로 열지 않는다", async () => {
