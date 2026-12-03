@@ -601,7 +601,7 @@ describe("jsfetch HLS playback", () => {
   });
 
   it("1 MiB가 넘는 초기화 파일에 든 미디어 조각도 끝까지 읽는다", async () => {
-    const countPackets = async (playlist: string) => {
+    const readPackets = async (playlist: string) => {
       const [formatContext] = await libav.ff_init_demuxer_file(
         `jsfetch:${baseUrl}/${playlist}`,
       );
@@ -613,15 +613,21 @@ describe("jsfetch HLS playback", () => {
           { maxPackets: Infinity },
         );
         expect(result).toBe(libav.AVERROR_EOF);
-        return Object.values(packets).flat().length;
+        return Object.values(packets)
+          .flat()
+          .map(({ stream_index, pts, data }) => [
+            stream_index,
+            pts,
+            data.length,
+          ]);
       } finally {
         await libav.av_packet_free_js(packet);
         await libav.avformat_close_input_js(formatContext);
       }
     };
 
-    expect(await countPackets("large-init.m3u8")).toBe(
-      await countPackets("media.m3u8"),
+    expect(await readPackets("large-init.m3u8")).toEqual(
+      await readPackets("media.m3u8"),
     );
   });
 
